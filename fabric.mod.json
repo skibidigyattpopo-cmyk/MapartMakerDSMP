@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "mapartmaker",
-  "version": "2.4.0",
-  "name": "Mapart Maker",
+  "version": "2.5.0",
+  "name": "Mapart Studio",
   "description": "Turn images into Minecraft map art schematics.",
   "environment": "client",
   "entrypoints": { "client": ["com.mapart.MapartClient"] },

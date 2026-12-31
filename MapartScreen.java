@@ -3,6 +3,8 @@ package com.mapart;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.util.Base64;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -30,8 +32,16 @@ import net.minecraft.network.chat.Component;
 
 /** The whole menu is drawn and clicked by hand so it can look like the reference design. */
 public class MapartScreen extends Screen {
-    private static final int BG = 0xFA05070D, BOX = 0xFF0B1020, EDGE = 0xFF1B2A52, TEXT = 0xFFAFC4F5,
-            BLUE = 0xFF2F7BFF, LIGHT = 0xFF7FB0FF, W = 320, H = 200, SIZE = 128;
+    private static final String DISCORD_LINK = "https://discord.gg/xqHyz5GmgR";
+    private static final Identifier LOGO = Identifier.fromNamespaceAndPath("mapartmaker", "logo");
+    private static final Identifier DISCORD = Identifier.fromNamespaceAndPath("mapartmaker", "discord");
+    private static final String[] THEMES = {"Blue", "Red", "Green", "Purple"};
+    private static final float[] HUES = {0.60f, 0.99f, 0.36f, 0.76f};
+    private static int theme = loadTheme();
+    private static boolean artLoaded;
+    private static int BG, BOX, EDGE, TEXT, BLUE, LIGHT;
+    static { applyTheme(); }
+    private static final int W = 320, H = 200, SIZE = 128;
     private static final String[] PRESETS = {"Custom", "None", "Everything", "Carpets", "Greyscale"};
     private static final String[] FITS = {"Crop", "Stretch", "Borders"};
     private static final int NONE = 0, RESIZE = 1, BLOCKS = 3, PRESET_LIST = 4, DITHER_LIST = 5;
@@ -67,7 +77,77 @@ public class MapartScreen extends Screen {
         boolean has(double mx, double my) { return mx >= x && my >= y && mx < x + w && my < y + h; }
     }
 
-    public MapartScreen() { super(Component.literal("Map Art")); }
+    /** Turns one of the blue colours into the chosen theme's colour. */
+    private static int tint(int argb) {
+        float[] hsb = java.awt.Color.RGBtoHSB(argb >> 16 & 255, argb >> 8 & 255, argb & 255, null);
+        int rgb = java.awt.Color.HSBtoRGB(HUES[theme] + hsb[0] - HUES[0], hsb[1], hsb[2]);
+        return argb & 0xFF000000 | rgb & 0xFFFFFF;
+    }
+
+    private static void applyTheme() {
+        BG = tint(0xFA05070D);
+        BOX = tint(0xFF0B1020);
+        EDGE = tint(0xFF1B2A52);
+        TEXT = tint(0xFFAFC4F5);
+        BLUE = tint(0xFF2F7BFF);
+        LIGHT = tint(0xFF7FB0FF);
+    }
+
+    private static Path themeFile() {
+        return FabricLoader.getInstance().getConfigDir().resolve("mapartmaker_theme.txt");
+    }
+
+    private static int loadTheme() {
+        try {
+            int saved = Integer.parseInt(Files.readString(themeFile()).strip());
+            return saved >= 0 && saved < 4 ? saved : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void setTheme(int chosen) {
+        theme = chosen;
+        applyTheme();
+        try {
+            Files.writeString(themeFile(), String.valueOf(chosen));
+        } catch (Exception e) {
+            status = "Could not remember the theme";
+        }
+    }
+
+    private void loadArt() {
+        if (artLoaded) return;
+        artLoaded = true;
+        register(LOGO, Art.LOGO);
+        register(DISCORD, Art.DISCORD);
+    }
+
+    private void register(Identifier id, String data) {
+        try {
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(data)));
+            DynamicTexture art = new DynamicTexture(() -> "mapart art",
+                    new NativeImage(image.getWidth(), image.getHeight(), false));
+            for (int y = 0; y < image.getHeight(); y++)
+                for (int x = 0; x < image.getWidth(); x++) art.getPixels().setPixel(x, y, image.getRGB(x, y));
+            art.upload();
+            minecraft.getTextureManager().register(id, art);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    private void openDiscord() {
+        String os = System.getProperty("os.name").toLowerCase();
+        try {
+            if (os.contains("win")) new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", DISCORD_LINK).start();
+            else new ProcessBuilder(os.contains("mac") ? "open" : "xdg-open", DISCORD_LINK).start();
+        } catch (Exception e) {
+            status = "Open this yourself: " + DISCORD_LINK;
+        }
+    }
+
+    public MapartScreen() { super(Component.literal("Mapart Studio")); }
 
     @Override
     protected void init() {
@@ -97,9 +177,10 @@ public class MapartScreen extends Screen {
         int panel = Math.max(H, 174 + extra + resizeExtra + colourExtra);
         top = (height - panel) / 2;
         box(g, left, top, W, panel, BG, EDGE);
-        icon(g, left + 8, top + 7, 0xFF2F7BFF, "..###...", ".#####..", "########", "########", "..#####.", "...###..");
-        g.text(font, "Map Art", left + 24, top + 8, 0xFFFFFFFF);
-        g.fill(left + 74, top + 17, left + W - 24, top + 18, EDGE);
+        loadArt();
+        g.text(font, "Mapart Studio", left + 10, top + 8, 0xFFFFFFFF);
+        g.fill(left + 90, top + 17, left + W - 48, top + 18, EDGE);
+        g.blit(RenderPipelines.GUI_TEXTURED, LOGO, left + W - 42, top + 3, 0, 0, 18, 18, 18, 18);
         g.text(font, "x", left + W - 15, top + 7, TEXT);
         zone(left + W - 20, top + 3, 16, 16, b -> onClose());
 
@@ -109,13 +190,22 @@ public class MapartScreen extends Screen {
         if (source == null) {
             icon(g, px + 56, py + 40, BLUE, "...##...", "..####..", ".######.", "...##...", "...##...", "########");
             g.centeredText(font, "Click to upload", px + 64, py + 68, TEXT);
-            g.centeredText(font, "or drag a file here", px + 64, py + 80, 0xFF51639A);
+            g.centeredText(font, "or drag a file here", px + 64, py + 80, tint(0xFF51639A));
         } else if (result != null) {
             g.blit(RenderPipelines.GUI_TEXTURED, PICTURE, px, py, 0, 0, SIZE, SIZE, SIZE, SIZE);
         }
         zone(px, py, SIZE, SIZE, b -> pickFile());
         button(g, left + 9, top + 166, SIZE + 6, "Blocks...", b -> show(BLOCKS));
-        g.text(font, font.plainSubstrByWidth(status, W - 16), left + 8, top + panel - 12, 0xFF7FB0FF);
+        g.text(font, font.plainSubstrByWidth(status, 140), left + 8, top + panel - 12, LIGHT);
+        int foot = top + panel - 24;
+        for (int i = 0; i < THEMES.length; i++) {
+            int n = i, tx = left + 152 + i * 18;
+            int swatch = java.awt.Color.HSBtoRGB(HUES[i], 0.8f, 1f);
+            box(g, tx, foot + 3, 14, 14, swatch, i == theme ? 0xFFFFFFFF : EDGE);
+            zone(tx, foot + 3, 14, 14, b -> setTheme(n));
+        }
+        g.blit(RenderPipelines.GUI_TEXTURED, DISCORD, left + W - 30, foot, 0, 0, 20, 20, 20, 20);
+        zone(left + W - 30, foot, 20, 20, b -> openDiscord());
 
         int x = left + 150, y = top + 28;
         row(g, x, y, "Preview", b -> { preview = !preview; upload(); });
@@ -137,7 +227,7 @@ public class MapartScreen extends Screen {
         y += 22 + resizeExtra;
         box(g, x, y, 160, 20, BOX, BLUE);
         icon(g, x + 8, y + 6, BLUE, "...##...", "...##...", ".######.", "..####..", "...##...", "########");
-        g.text(font, "Save Map Art", x + 30, y + 6, BLUE);
+        g.text(font, "Save Map Art", x + 30, y + 6, LIGHT);
         zone(x, y, 160, 20, b -> askName());
 
         if (open == BLOCKS) {
@@ -170,14 +260,14 @@ public class MapartScreen extends Screen {
 
     private void row(GuiGraphicsExtractor g, int x, int y, String label, IntConsumer click) {
         box(g, x, y, 160, 20, BOX, EDGE);
-        g.text(font, label, x + 8, y + 6, TEXT);
+        g.text(font, label, x + 8, y + 6, LIGHT);
         zone(x, y, 160, 20, click);
     }
 
     private void toggle(GuiGraphicsExtractor g, int x, int y, boolean on) {
-        g.fill(x, y + 1, x + 20, y + 11, on ? 0xFF153A80 : EDGE);
+        g.fill(x, y + 1, x + 20, y + 11, on ? tint(0xFF153A80) : EDGE);
         int k = on ? x + 10 : x;
-        g.fill(k + 1, y, k + 9, y + 12, on ? BLUE : 0xFF51639A);
+        g.fill(k + 1, y, k + 9, y + 12, on ? BLUE : tint(0xFF51639A));
     }
 
     private void dropdown(GuiGraphicsExtractor g, int x, int y, String label, IntConsumer click) {
@@ -236,10 +326,10 @@ public class MapartScreen extends Screen {
         small(g, x, y, 79, FITS[fit], b -> { fit = (fit + 1) % 3; dirty = true; });
         small(g, x + 81, y, 79, "Rotate " + turns * 90, b -> { turns = (turns + 1) % 4; dirty = true; });
         small(g, x, y + 14, 79, flip ? "Mirrored" : "Mirror", b -> { flip = !flip; dirty = true; });
-        small(g, x + 81, y + 14, 79, "Reset", b -> {
+        slider(g, x + 81, y + 14, 79, "Zoom", 0, false);
+        small(g, x, y + 28, 160, "Reset", b -> {
             values[0] = 0; fit = 0; turns = 0; flip = false; dirty = true;
         });
-        slider(g, x, y + 28, 160, "Zoom", 0, false);
     }
 
     private void colorMenu(GuiGraphicsExtractor g, int x, int y) {
@@ -274,7 +364,7 @@ public class MapartScreen extends Screen {
         zones.clear();
         int x = width / 2 - 100, y = height / 2 - 35;
         g.fill(0, 0, width, height, 0x99000000);
-        box(g, x, y, 200, 70, 0xFF070A14, BLUE);
+        box(g, x, y, 200, 70, tint(0xFF070A14), BLUE);
         g.centeredText(font, "Name your schematic", x + 100, y + 10, 0xFFFFFFFF);
         nameBox.extractRenderState(g, mx, my, delta);
         button(g, x + 20, y + 48, 70, "Save", b -> {
@@ -287,7 +377,7 @@ public class MapartScreen extends Screen {
     }
 
     private void blockWindow(GuiGraphicsExtractor g, int mx, int my) {
-        box(g, 2, 2, width - 4, height - 4, 0xFF070A14, BLUE);
+        box(g, 2, 2, width - 4, height - 4, tint(0xFF070A14), BLUE);
         g.text(font, "Blocks (" + PRESETS[preset] + ")", 10, 9, 0xFFFFFFFF);
         button(g, width - 50, 5, 42, "Done", b -> open = NONE);
         int columns = Math.max(1, (width - 56) / 17);
@@ -305,7 +395,7 @@ public class MapartScreen extends Screen {
                 if (iy < 22 || iy + 16 > height - 16) continue; // off screen
                 int choice = j;
                 boolean chosen = c.choice == j;
-                box(g, x, iy, 17, 17, chosen ? 0xFF16336E : BOX, chosen ? LIGHT : EDGE);
+                box(g, x, iy, 17, 17, chosen ? tint(0xFF16336E) : BOX, chosen ? LIGHT : EDGE);
                 if (j < 0) {
                     g.centeredText(font, "X", x + 9, iy + 5, 0xFFFF5555);
                     for (int k = 0; k < 3; k++) { // the colour as it looks on a map
@@ -344,7 +434,7 @@ public class MapartScreen extends Screen {
         zones.clear();
         int x = width / 2 - 100, y = height / 2 - 35;
         g.fill(0, 0, width, height, 0x99000000);
-        box(g, x, y, 200, 70, 0xFF070A14, BLUE);
+        box(g, x, y, 200, 70, tint(0xFF070A14), BLUE);
         Mapart.Colour c = PALETTE.get(pending);
         String name = (pendingChoice < 0 ? "Remove " + c.block() : "Use " + c.blocks[pendingChoice]).replace('_', ' ') + "?";
         g.centeredText(font, name, x + 100, y + 10, 0xFFFFFFFF);
