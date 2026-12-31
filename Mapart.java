@@ -12,39 +12,84 @@ public final class Mapart {
     public static final class Colour {
         public final int rgb;
         public final String[] blocks;
-        public int choice = 0;
-        Colour(int rgb, String... blocks) { this.rgb = rgb; this.blocks = blocks; }
+        public int choice;
+        public final int standard; // the block used by the Everything preset
+        Colour(int rgb, String standard, String[] blocks) {
+            this.rgb = rgb; this.blocks = blocks;
+            this.standard = Math.max(0, Arrays.asList(blocks).indexOf(standard));
+            choice = this.standard;
+        }
         public String block() { return choice < 0 ? null : blocks[choice]; }
     }
 
     public static List<Colour> palette() {
         List<Colour> p = new ArrayList<>();
-        add(p, 0x7FB238, "slime_block"); add(p, 0xF7E9A3, "birch_planks", "sandstone");
-        add(p, 0xC7C7C7, "mushroom_stem"); add(p, 0xFF0000, "redstone_block");
-        add(p, 0xA0A0FF, "packed_ice", "blue_ice"); add(p, 0xA7A7A7, "iron_block");
-        add(p, 0x007C00, "oak_leaves"); add(p, 0xA4A8B8, "clay");
-        add(p, 0x976D4D, "coarse_dirt", "jungle_planks"); add(p, 0x707070, "cobblestone", "stone");
-        add(p, 0x8F7748, "oak_planks"); add(p, 0xFFFCF5, "quartz_block");
-        String[] dye = {"white","orange","magenta","light_blue","yellow","lime","pink","gray",
-                "light_gray","cyan","purple","blue","brown","green","red","black"};
-        int[] dyeRgb = {0xFFFFFF,0xD87F33,0xB24CD8,0x6699D8,0xE5E533,0x7FCC19,0xF27FA5,0x4C4C4C,
-                0x999999,0x4C7F99,0x7F3FB2,0x334CB2,0x664C33,0x667F33,0x993333,0x191919};
-        for (int i = 0; i < 16; i++) add(p, dyeRgb[i], dye[i] + "_wool", dye[i] + "_concrete", dye[i] + "_carpet");
-        add(p, 0xFAEE4D, "gold_block"); add(p, 0x5CDBD5, "prismarine_bricks");
-        add(p, 0x4A80FF, "lapis_block"); add(p, 0x00D93A, "emerald_block");
-        add(p, 0x815631, "spruce_planks"); add(p, 0x700200, "netherrack");
-        int[] clay = {0xD1B1A1,0x9F5224,0x95576C,0x706C8A,0xBA8524,0x677535,0xA04D4E,0x392923,
-                0x876B62,0x575C5C,0x7A4958,0x4C3E5C,0x4C3223,0x4C522A,0x8E3C2E,0x251610};
-        for (int i = 0; i < 16; i++) add(p, clay[i], dye[i] + "_terracotta");
-        add(p, 0xBD3031, "crimson_nylium"); add(p, 0x943F61, "crimson_planks");
-        add(p, 0x5C191D, "crimson_hyphae"); add(p, 0x167E86, "warped_nylium");
-        add(p, 0x3A8E8C, "warped_planks"); add(p, 0x562C3E, "warped_hyphae");
-        add(p, 0x14B485, "warped_wart_block"); add(p, 0x646464, "cobbled_deepslate", "deepslate");
-        add(p, 0xD8AF93, "raw_iron_block"); add(p, 0x7FA796, "verdant_froglight");
+        add(p, 0x7FB238, "slime_block", "grass_block slime_block");
+        add(p, 0xF7E9A3, "birch_planks", "sand sandstone sandstone_slab birch_log birch_planks birch_slab glowstone end_stone end_stone_bricks end_stone_brick_slab bone_block ochre_froglight");
+        add(p, 0xC7C7C7, "mushroom_stem", "cobweb mushroom_stem candle");
+        add(p, 0xFF0000, "redstone_block", "tnt redstone_block");
+        add(p, 0xA0A0FF, "packed_ice", "ice packed_ice blue_ice");
+        add(p, 0xA7A7A7, "iron_block", "iron_block iron_trapdoor heavy_weighted_pressure_plate brewing_stand");
+        add(p, 0x007C00, "oak_leaves", "oak_leaves spruce_leaves jungle_leaves acacia_leaves dark_oak_leaves mangrove_leaves azalea_leaves");
+        add(p, 0xA4A8B8, "clay", "clay");
+        add(p, 0x976D4D, "coarse_dirt", "jungle_log jungle_planks jungle_slab dirt coarse_dirt rooted_dirt granite granite_slab polished_granite jukebox brown_mushroom_block");
+        add(p, 0x707070, "cobblestone", "cobblestone cobblestone_slab mossy_cobblestone mossy_cobblestone_slab stone stone_slab smooth_stone_slab stone_bricks stone_brick_slab andesite andesite_slab bedrock gravel");
+        add(p, 0x8F7748, "oak_planks", "oak_log oak_planks oak_slab crafting_table oak_pressure_plate");
+        add(p, 0xFFFCF5, "quartz_block", "diorite diorite_slab quartz_block quartz_slab sea_lantern");
+        add(p, 0xFFFFFF, "white_wool", "white_wool white_carpet white_stained_glass white_concrete white_concrete_powder white_glazed_terracotta snow_block snow");
+        add(p, 0xD87F33, "orange_wool", "orange_wool orange_carpet orange_stained_glass orange_concrete orange_concrete_powder orange_glazed_terracotta pumpkin acacia_log acacia_planks acacia_slab red_sand red_sandstone red_sandstone_slab terracotta honey_block honeycomb_block raw_copper_block waxed_copper_block");
+        add(p, 0xB24CD8, "magenta_wool", "magenta_wool magenta_carpet magenta_stained_glass magenta_concrete magenta_concrete_powder magenta_glazed_terracotta purpur_block purpur_slab");
+        add(p, 0x6699D8, "light_blue_wool", "light_blue_wool light_blue_carpet light_blue_stained_glass light_blue_concrete light_blue_concrete_powder light_blue_glazed_terracotta");
+        add(p, 0xE5E533, "yellow_wool", "yellow_wool yellow_carpet yellow_stained_glass yellow_concrete yellow_concrete_powder yellow_glazed_terracotta hay_block sponge bamboo_planks bamboo_slab bamboo_mosaic");
+        add(p, 0x7FCC19, "lime_wool", "lime_wool lime_carpet lime_stained_glass lime_concrete lime_concrete_powder lime_glazed_terracotta melon");
+        add(p, 0xF27FA5, "pink_wool", "pink_wool pink_carpet pink_stained_glass pink_concrete pink_concrete_powder pink_glazed_terracotta pearlescent_froglight cherry_leaves");
+        add(p, 0x4C4C4C, "gray_wool", "gray_wool gray_carpet gray_stained_glass gray_concrete gray_concrete_powder gray_glazed_terracotta tinted_glass acacia_wood");
+        add(p, 0x999999, "light_gray_wool", "light_gray_wool light_gray_carpet light_gray_stained_glass light_gray_concrete light_gray_concrete_powder light_gray_glazed_terracotta");
+        add(p, 0x4C7F99, "cyan_wool", "cyan_wool cyan_carpet cyan_stained_glass cyan_concrete cyan_concrete_powder cyan_glazed_terracotta prismarine prismarine_slab");
+        add(p, 0x7F3FB2, "purple_wool", "purple_wool purple_carpet purple_stained_glass purple_concrete purple_concrete_powder purple_glazed_terracotta mycelium amethyst_block");
+        add(p, 0x334CB2, "blue_wool", "blue_wool blue_carpet blue_stained_glass blue_concrete blue_concrete_powder blue_glazed_terracotta");
+        add(p, 0x664C33, "brown_wool", "brown_wool brown_carpet brown_stained_glass brown_concrete brown_concrete_powder brown_glazed_terracotta dark_oak_log dark_oak_planks dark_oak_slab soul_sand soul_soil");
+        add(p, 0x667F33, "green_wool", "green_wool green_carpet green_stained_glass green_concrete green_concrete_powder green_glazed_terracotta moss_block moss_carpet dried_kelp_block");
+        add(p, 0x993333, "red_wool", "red_wool red_carpet red_stained_glass red_concrete red_concrete_powder red_glazed_terracotta bricks brick_slab nether_wart_block shroomlight mangrove_log mangrove_planks mangrove_slab red_mushroom_block");
+        add(p, 0x191919, "black_wool", "black_wool black_carpet black_stained_glass black_concrete black_concrete_powder black_glazed_terracotta coal_block obsidian crying_obsidian blackstone blackstone_slab basalt netherite_block sculk");
+        add(p, 0xFAEE4D, "gold_block", "gold_block light_weighted_pressure_plate raw_gold_block");
+        add(p, 0x5CDBD5, "prismarine_bricks", "diamond_block prismarine_bricks prismarine_brick_slab dark_prismarine dark_prismarine_slab beacon");
+        add(p, 0x4A80FF, "lapis_block", "lapis_block");
+        add(p, 0x00D93A, "emerald_block", "emerald_block");
+        add(p, 0x815631, "spruce_planks", "spruce_log spruce_planks spruce_slab podzol muddy_mangrove_roots");
+        add(p, 0x700200, "netherrack", "netherrack nether_bricks nether_brick_slab magma_block red_nether_bricks red_nether_brick_slab");
+        add(p, 0xD1B1A1, "white_terracotta", "white_terracotta calcite cherry_planks cherry_slab");
+        add(p, 0x9F5224, "orange_terracotta", "orange_terracotta");
+        add(p, 0x95576C, "magenta_terracotta", "magenta_terracotta");
+        add(p, 0x706C8A, "light_blue_terracotta", "light_blue_terracotta");
+        add(p, 0xBA8524, "yellow_terracotta", "yellow_terracotta");
+        add(p, 0x677535, "lime_terracotta", "lime_terracotta");
+        add(p, 0xA04D4E, "pink_terracotta", "pink_terracotta");
+        add(p, 0x392923, "gray_terracotta", "gray_terracotta tuff cherry_log");
+        add(p, 0x876B62, "light_gray_terracotta", "light_gray_terracotta waxed_exposed_copper mud_bricks mud_brick_slab");
+        add(p, 0x575C5C, "cyan_terracotta", "cyan_terracotta mud");
+        add(p, 0x7A4958, "purple_terracotta", "purple_terracotta");
+        add(p, 0x4C3E5C, "blue_terracotta", "blue_terracotta");
+        add(p, 0x4C3223, "brown_terracotta", "brown_terracotta dripstone_block");
+        add(p, 0x4C522A, "green_terracotta", "green_terracotta");
+        add(p, 0x8E3C2E, "red_terracotta", "red_terracotta");
+        add(p, 0x251610, "black_terracotta", "black_terracotta");
+        add(p, 0xBD3031, "crimson_nylium", "crimson_nylium");
+        add(p, 0x943F61, "crimson_planks", "crimson_stem crimson_planks crimson_slab");
+        add(p, 0x5C191D, "crimson_hyphae", "crimson_hyphae");
+        add(p, 0x167E86, "warped_nylium", "warped_nylium waxed_oxidized_copper");
+        add(p, 0x3A8E8C, "warped_planks", "warped_stem warped_planks warped_slab waxed_weathered_copper");
+        add(p, 0x562C3E, "warped_hyphae", "warped_hyphae");
+        add(p, 0x14B485, "warped_wart_block", "warped_wart_block");
+        add(p, 0x646464, "cobbled_deepslate", "deepslate cobbled_deepslate cobbled_deepslate_slab");
+        add(p, 0xD8AF93, "raw_iron_block", "raw_iron_block");
+        add(p, 0x7FA796, "verdant_froglight", "verdant_froglight");
         return p;
     }
 
-    private static void add(List<Colour> p, int rgb, String... blocks) { p.add(new Colour(rgb, blocks)); }
+    private static void add(List<Colour> p, int rgb, String standard, String blocks) {
+        p.add(new Colour(rgb, standard, blocks.split(" ")));
+    }
 
     public static final class Result {
         public int width, height;
@@ -207,7 +252,7 @@ public final class Mapart {
             o.writeByte(9); o.writeUTF("BlockStatePalette"); o.writeByte(10); o.writeInt(names.size());
             for (String n : names) {
                 tagString(o, "Name", "minecraft:" + n);
-                if (n.equals("oak_leaves")) { // stop leaves decaying
+                if (n.endsWith("_leaves")) { // stop leaves decaying
                     open(o, "Properties");
                     tagString(o, "persistent", "true");
                     o.writeByte(0);

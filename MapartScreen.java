@@ -6,6 +6,10 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import java.nio.charset.StandardCharsets;
+import com.mojang.blaze3d.platform.NativeImage;
 import java.util.List;
 import java.util.function.IntConsumer;
 import java.nio.file.Path;
@@ -15,29 +19,39 @@ import net.minecraft.SharedConstants;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.network.chat.Component;
 
 /** The whole menu is drawn and clicked by hand so it can look like the reference design. */
 public class MapartScreen extends Screen {
-    private static final int BG = 0xF0101116, BOX = 0xFF191A21, EDGE = 0xFF262833, TEXT = 0xFFB9BCC8,
-            BLUE = 0xFF4A80F0, GREEN = 0xFF3FB886, W = 320, H = 200, SIZE = 128;
+    private static final int BG = 0xFA05070D, BOX = 0xFF0B1020, EDGE = 0xFF1B2A52, TEXT = 0xFFAFC4F5,
+            BLUE = 0xFF2F7BFF, LIGHT = 0xFF7FB0FF, W = 320, H = 200, SIZE = 128;
     private static final String[] PRESETS = {"Custom", "None", "Everything", "Carpets", "Greyscale"};
     private static final String[] FITS = {"Crop", "Stretch", "Borders"};
-    private static final int NONE = 0, RESIZE = 1, COLORS = 2, BLOCKS = 3, FILES = 4, PRESET_LIST = 5, DITHER_LIST = 6;
+    private static final int NONE = 0, RESIZE = 1, COLORS = 2, BLOCKS = 3, PRESET_LIST = 4, DITHER_LIST = 5;
 
     // kept between openings of the menu
     private static final List<Mapart.Colour> PALETTE = Mapart.palette();
     private static final int[] custom = new int[PALETTE.size()];
     private static int preset = 2, dither = 1, fit = 0, turns = 0, scroll = 0;
+    private static final Identifier PICTURE = Identifier.fromNamespaceAndPath("mapartmaker", "preview");
+    private static final Map<String, ItemStack> ICONS = new HashMap<>();
+    private static DynamicTexture texture;
+    private static volatile BufferedImage picked; // handed over by the file picker thread
+    private static volatile String pickedName;
+    private static volatile boolean picking;
     private static boolean preview = true, adjust = false, flip = false;
     // zoom 0..1, move x, move y, brightness, contrast, saturation, sharpness
     private static final double[] DEFAULTS = {0, .5, .5, .5, .5, .5, 0};
     private static final double[] values = DEFAULTS.clone();
     private static BufferedImage source;
     private static String sourceName = "map";
-    private static File folder = new File(System.getProperty("user.home"), "Downloads");
 
-    private int open = NONE, pending = -1, dragging = -1, left, top;
+    private int open = NONE, pending = -1, pendingChoice, dragging = -1, left, top;
     private boolean dirty = true;
     private int[] original;
     private Mapart.Result result;
@@ -53,13 +67,18 @@ public class MapartScreen extends Screen {
     // ---------- drawing ----------
 
     @Override
+    public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float delta) {
+        g.fill(0, 0, width, height, 0xA0000000);
+    }
+
+    @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
         super.extractRenderState(g, mx, my, delta);
         zones.clear();
         left = (width - W) / 2;
         top = (height - H) / 2;
         box(g, left, top, W, H, BG, EDGE);
-        icon(g, left + 8, top + 7, 0xFFDDDDDD, "..###...", ".#####..", "########", "########", "..#####.", "...###..");
+        icon(g, left + 8, top + 7, 0xFF2F7BFF, "..###...", ".#####..", "########", "########", "..#####.", "...###..");
         g.text(font, "Map Art", left + 24, top + 8, 0xFFFFFFFF);
         g.fill(left + 74, top + 17, left + W - 24, top + 18, EDGE);
         g.text(font, "x", left + W - 15, top + 7, TEXT);
@@ -71,18 +90,18 @@ public class MapartScreen extends Screen {
         if (source == null) {
             icon(g, px + 56, py + 40, BLUE, "...##...", "..####..", ".######.", "...##...", "...##...", "########");
             g.centeredText(font, "Click to upload", px + 64, py + 68, TEXT);
-            g.centeredText(font, "or drag a file here", px + 64, py + 80, 0xFF70737F);
+            g.centeredText(font, "or drag a file here", px + 64, py + 80, 0xFF51639A);
         } else if (result != null) {
-            picture(g, px, py, preview ? result.argb : original);
+            g.blit(RenderPipelines.GUI_TEXTURED, PICTURE, px, py, 0, 0, SIZE, SIZE, SIZE, SIZE);
         }
-        zone(px, py, SIZE, SIZE, b -> show(FILES));
+        zone(px, py, SIZE, SIZE, b -> pickFile());
         button(g, left + 9, top + 166, SIZE + 6, "Blocks...", b -> show(BLOCKS));
-        g.text(font, font.plainSubstrByWidth(status, W - 16), left + 8, top + H - 12, 0xFFE8D45A);
+        g.text(font, font.plainSubstrByWidth(status, W - 16), left + 8, top + H - 12, 0xFF7FB0FF);
 
         int x = left + 150, y = top + 28;
-        row(g, x, y, "Select Image...", b -> show(FILES));
+        row(g, x, y, "Select Image...", b -> pickFile());
         row(g, x, y + 22, "Resize          >", b -> show(RESIZE));
-        row(g, x, y + 44, "Preview", b -> preview = !preview);
+        row(g, x, y + 44, "Preview", b -> { preview = !preview; upload(); });
         toggle(g, x + 136, y + 48, preview);
         row(g, x, y + 66, "Adjust colors", b -> { adjust = !adjust; dirty = true; show(adjust ? COLORS : NONE); });
         toggle(g, x + 136, y + 70, adjust);
@@ -99,7 +118,6 @@ public class MapartScreen extends Screen {
             if (open == RESIZE) resizeWindow(g);
             if (open == COLORS) colorWindow(g);
             if (open == BLOCKS) blockWindow(g, mx, my);
-            if (open == FILES) fileWindow(g, mx, my);
             if (open == PRESET_LIST) list(g, PRESETS, preset, top + 134, this::choosePreset);
             if (open == DITHER_LIST) list(g, Mapart.DITHERS, dither, top + 156, i -> { dither = i; dirty = true; });
         }
@@ -134,13 +152,13 @@ public class MapartScreen extends Screen {
     }
 
     private void toggle(GuiGraphicsExtractor g, int x, int y, boolean on) {
-        g.fill(x, y + 1, x + 20, y + 11, on ? 0xFF25509C : EDGE);
+        g.fill(x, y + 1, x + 20, y + 11, on ? 0xFF153A80 : EDGE);
         int k = on ? x + 10 : x;
-        g.fill(k + 1, y, k + 9, y + 12, on ? BLUE : 0xFF70737F);
+        g.fill(k + 1, y, k + 9, y + 12, on ? BLUE : 0xFF51639A);
     }
 
     private void dropdown(GuiGraphicsExtractor g, int x, int y, String label, IntConsumer click) {
-        box(g, x, y, 160, 20, BOX, GREEN);
+        box(g, x, y, 160, 20, BOX, LIGHT);
         g.text(font, label, x + 8, y + 6, 0xFFFFFFFF);
         icon(g, x + 144, y + 8, TEXT, "#######", ".#####.", "..###..", "...#...");
         zone(x, y, 160, 20, click);
@@ -150,16 +168,16 @@ public class MapartScreen extends Screen {
         int x = left + 150, h = items.length * 12 + 4;
         y = Math.max(2, Math.min(y, height - h - 2));
         zone(0, 0, width, height, b -> open = NONE);
-        box(g, x, y, 160, h, 0xFF22252E, GREEN);
+        box(g, x, y, 160, h, 0xFF0B1020, LIGHT);
         for (int i = 0; i < items.length; i++) {
             int n = i;
-            g.text(font, items[i], x + 8, y + 4 + i * 12, i == chosen ? GREEN : TEXT);
+            g.text(font, items[i], x + 8, y + 4 + i * 12, i == chosen ? LIGHT : TEXT);
             zone(x, y + 2 + i * 12, 160, 12, b -> { open = NONE; pick.accept(n); });
         }
     }
 
     private void window(GuiGraphicsExtractor g, int x, int y, int w, int h, String name) {
-        box(g, x, y, w, h, 0xFF14151B, BLUE);
+        box(g, x, y, w, h, 0xFF070A14, BLUE);
         g.text(font, name, x + 8, y + 7, 0xFFFFFFFF);
         button(g, x + w - 46, y + 3, 42, "Done", b -> open = NONE);
     }
@@ -201,88 +219,70 @@ public class MapartScreen extends Screen {
     }
 
     private void blockWindow(GuiGraphicsExtractor g, int mx, int my) {
-        window(g, left + 8, top + 22, 304, 174, "Blocks (" + PRESETS[preset] + ")");
-        String hover = "Left click: add/remove. Right click: change type";
+        box(g, 2, 2, width - 4, height - 4, 0xFF070A14, BLUE);
+        g.text(font, "Blocks (" + PRESETS[preset] + ")", 10, 9, 0xFFFFFFFF);
+        button(g, width - 50, 5, 42, "Done", b -> open = NONE);
+        int columns = Math.max(1, (width - 56) / 17);
+        int view = height - 38, total = 0;
+        for (Mapart.Colour c : PALETTE) total += (c.blocks.length + columns - 1) / columns * 18;
+        scroll = Math.max(0, Math.min(scroll, total - view));
+        String hover = "Scroll to see all colours";
+        int y = 24 - scroll;
         for (int i = 0; i < PALETTE.size(); i++) {
-            int n = i, x = left + 17 + i % 11 * 26, y = top + 46 + i / 11 * 22;
             Mapart.Colour c = PALETTE.get(i);
-            boolean on = c.choice >= 0;
-            box(g, x, y, 24, 20, 0xFF000000 | c.rgb, on ? 0xFFFFFFFF : EDGE);
-            if (!on) g.fill(x + 1, y + 1, x + 23, y + 19, 0xC0101116);
-            if (mx >= x && my >= y && mx < x + 24 && my < y + 20)
-                hover = on ? c.block() : c.blocks[0] + " (off)";
-            zone(x, y, 24, 20, mouse -> {
-                if (mouse == 1) { // change block type
-                    if (on && c.blocks.length > 1) { c.choice = (c.choice + 1) % c.blocks.length; toCustom(); }
-                } else if (preset == 0) flipBlock(n);
-                else pending = n;
-            });
+            int n = i, lines = (c.blocks.length + columns - 1) / columns;
+            for (int j = -1; j < c.blocks.length; j++) {
+                int x = j < 0 ? 28 : 46 + j % columns * 17;
+                int iy = j < 0 ? y : y + j / columns * 18;
+                if (iy < 22 || iy + 16 > height - 16) continue; // off screen
+                int choice = j;
+                boolean chosen = c.choice == j;
+                box(g, x, iy, 17, 17, chosen ? 0xFF16336E : BOX, chosen ? LIGHT : EDGE);
+                if (j < 0) {
+                    g.centeredText(font, "X", x + 9, iy + 5, 0xFFFF5555);
+                    for (int k = 0; k < 3; k++) { // the colour as it looks on a map
+                        int shade = 255 - k * 37;
+                        g.fill(10, iy + k * 5 + 1, 24, iy + k * 5 + 6, 0xFF000000
+                                | (c.rgb >> 16 & 255) * shade / 255 << 16
+                                | (c.rgb >> 8 & 255) * shade / 255 << 8 | (c.rgb & 255) * shade / 255);
+                    }
+                } else {
+                    ItemStack stack = stack(c.blocks[j]);
+                    if (stack.isEmpty()) g.text(font, "?", x + 6, iy + 5, TEXT);
+                    else g.item(stack, x, iy);
+                }
+                if (mx >= x && my >= iy && mx < x + 17 && my < iy + 17)
+                    hover = j < 0 ? "No block for this colour" : c.blocks[j];
+                zone(x, iy, 17, 17, mouse -> {
+                    int wanted = c.choice == choice ? -1 : choice;
+                    if (wanted == c.choice) return;
+                    if (preset == 0) setBlock(n, wanted);
+                    else { pending = n; pendingChoice = wanted; }
+                });
+            }
+            y += lines * 18;
         }
-        g.text(font, hover.replace('_', ' '), left + 17, top + 182, TEXT);
+        g.text(font, hover.replace('_', ' '), 10, height - 13, TEXT);
+    }
+
+    private ItemStack stack(String name) {
+        if (minecraft.level == null) return ItemStack.EMPTY; // item icons need a loaded world
+        return ICONS.computeIfAbsent(name, key -> new ItemStack(
+                BuiltInRegistries.ITEM.getValue(Identifier.withDefaultNamespace(key))));
     }
 
     private void confirmWindow(GuiGraphicsExtractor g) {
         g.nextStratum();
         zones.clear();
-        int x = left + 60, y = top + 66;
-        g.fill(left, top, left + W, top + H, 0x99000000);
-        box(g, x, y, 200, 70, 0xFF14151B, BLUE);
+        int x = width / 2 - 100, y = height / 2 - 35;
+        g.fill(0, 0, width, height, 0x99000000);
+        box(g, x, y, 200, 70, 0xFF070A14, BLUE);
         Mapart.Colour c = PALETTE.get(pending);
-        String name = (c.choice >= 0 ? "Remove " + c.block() : "Add " + c.blocks[0]).replace('_', ' ') + "?";
+        String name = (pendingChoice < 0 ? "Remove " + c.block() : "Use " + c.blocks[pendingChoice]).replace('_', ' ') + "?";
         g.centeredText(font, name, x + 100, y + 10, 0xFFFFFFFF);
         g.centeredText(font, "This switches to Custom.", x + 100, y + 24, TEXT);
-        button(g, x + 20, y + 44, 70, "OK", b -> { flipBlock(pending); pending = -1; });
+        button(g, x + 20, y + 44, 70, "OK", b -> { setBlock(pending, pendingChoice); pending = -1; });
         button(g, x + 110, y + 44, 70, "Cancel", b -> pending = -1);
-    }
-
-    private void fileWindow(GuiGraphicsExtractor g, int mx, int my) {
-        window(g, left + 8, top + 6, 304, 188, "Select Image");
-        String home = System.getProperty("user.home");
-        String[] places = {"Downloads", "Pictures", "Desktop"};
-        for (int i = 0; i < places.length; i++) {
-            String place = places[i];
-            button(g, left + 16 + i * 72, top + 28, 68, place, b -> { folder = new File(home, place); scroll = 0; });
-        }
-        button(g, left + 232, top + 28, 72, "Up", b -> {
-            if (folder.getParentFile() != null) folder = folder.getParentFile();
-            scroll = 0;
-        });
-        File[] files = files();
-        scroll = Math.max(0, Math.min(scroll, files.length - 11));
-        for (int i = scroll; i < Math.min(files.length, scroll + 11); i++) {
-            File f = files[i];
-            int y = top + 50 + (i - scroll) * 12;
-            boolean over = my >= y && my < y + 12 && mx >= left + 16 && mx < left + 304;
-            String name = f.isDirectory() ? "[" + f.getName() + "]" : f.getName();
-            g.text(font, font.plainSubstrByWidth(name, 280), left + 18, y + 2, over ? 0xFFFFFFFF : TEXT);
-            zone(left + 16, y, 288, 12, b -> {
-                if (f.isDirectory()) { folder = f; scroll = 0; } else load(f);
-            });
-        }
-        if (files.length == 0) g.text(font, "No pictures here. You can also drag one in.", left + 18, top + 52, TEXT);
-    }
-
-    private File[] files() {
-        File[] all = folder.listFiles(f -> !f.isHidden()
-                && (f.isDirectory() || f.getName().toLowerCase().matches(".*\\.(png|jpe?g|bmp|gif)")));
-        if (all == null) return new File[0];
-        Arrays.sort(all, (a, b) -> a.isDirectory() != b.isDirectory()
-                ? (a.isDirectory() ? -1 : 1) : a.getName().compareToIgnoreCase(b.getName()));
-        return all;
-    }
-
-    private void picture(GuiGraphicsExtractor g, int x, int y, int[] argb) {
-        for (int row = 0; row < SIZE; row++) {
-            int start = 0, colour = argb[row * SIZE];
-            for (int col = 1; col <= SIZE; col++) {
-                int next = col < SIZE ? argb[row * SIZE + col] : ~colour;
-                if (next != colour) { // merge runs of one colour
-                    g.fill(x + start, y + row, x + col, y + row + 1, colour);
-                    start = col;
-                    colour = next;
-                }
-            }
-        }
     }
 
     // ---------- input ----------
@@ -313,7 +313,7 @@ public class MapartScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
-        if (open == FILES) scroll -= (int) Math.signum(sy) * 3;
+        if (open == BLOCKS) scroll -= (int) Math.signum(sy) * 36;
         return true;
     }
 
@@ -324,25 +324,78 @@ public class MapartScreen extends Screen {
 
     // no @Override so a signature change here cannot break the build
     public void onFilesDrop(List<Path> files) {
-        if (!files.isEmpty()) load(files.get(0).toFile());
+        if (!files.isEmpty()) read(files.get(0).toFile());
     }
 
     // ---------- actions ----------
 
     private void show(int window) { open = window; }
 
-    private void load(File file) {
+    /** Opens the computer's own file window without freezing the game. */
+    private void pickFile() {
+        if (picking) return;
+        picking = true;
+        status = "Choose a picture in the window that opened";
+        Thread thread = new Thread(() -> {
+            try {
+                String os = System.getProperty("os.name").toLowerCase();
+                ProcessBuilder command;
+                if (os.contains("win")) {
+                    command = new ProcessBuilder("powershell.exe", "-NoProfile", "-STA", "-Command",
+                            "Add-Type -AssemblyName System.Windows.Forms;"
+                            + "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+                            + "$o=New-Object System.Windows.Forms.Form;$o.TopMost=$true;"
+                            + "$d=New-Object System.Windows.Forms.OpenFileDialog;"
+                            + "$d.Filter='Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif';"
+                            + "if($d.ShowDialog($o) -eq 'OK'){[Console]::Write($d.FileName)}");
+                } else if (os.contains("mac")) {
+                    command = new ProcessBuilder("osascript", "-e", "POSIX path of (choose file)");
+                } else {
+                    command = new ProcessBuilder("zenity", "--file-selection");
+                }
+                Process process = command.redirectError(ProcessBuilder.Redirect.DISCARD).start();
+                String chosen = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+                process.waitFor();
+                if (!chosen.isEmpty()) read(new File(chosen));
+            } catch (Exception e) {
+                e.printStackTrace();
+            } finally {
+                picking = false;
+            }
+        }, "mapart-file-picker");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /** Reads and shrinks a picture. tick() picks it up. */
+    private static void read(File file) {
         try {
             BufferedImage image = ImageIO.read(file);
-            if (image == null) { status = "That file is not a picture I can read"; return; }
-            source = image;
-            sourceName = file.getName().replaceFirst("\\.[^.]*$", "");
-            open = NONE;
-            dirty = true;
-            status = "";
+            if (image == null) return;
+            double scale = Math.min(1, 1024.0 / Math.max(image.getWidth(), image.getHeight()));
+            int w = Math.max(1, (int) (image.getWidth() * scale)), h = Math.max(1, (int) (image.getHeight() * scale));
+            BufferedImage small = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = small.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(image, 0, 0, w, h, null);
+            g.dispose();
+            pickedName = file.getName().replaceFirst("\\.[^.]*$", "");
+            picked = small;
         } catch (Exception e) {
-            status = "Could not open it: " + e.getMessage();
+            e.printStackTrace();
         }
+    }
+
+    /** Sends the picture to the graphics card once, instead of drawing 16,000 squares every frame. */
+    private void upload() {
+        if (result == null) return;
+        if (texture == null) {
+            texture = new DynamicTexture(() -> "mapart preview", new NativeImage(SIZE, SIZE, false));
+            minecraft.getTextureManager().register(PICTURE, texture);
+        }
+        int[] argb = preview ? result.argb : original;
+        for (int i = 0; i < argb.length; i++) texture.getPixels().setPixel(i % SIZE, i / SIZE, argb[i]);
+        texture.upload();
     }
 
     private void choosePreset(int chosen) {
@@ -351,15 +404,15 @@ public class MapartScreen extends Screen {
         for (int i = 0; i < custom.length; i++) {
             Mapart.Colour c = PALETTE.get(i);
             int r = c.rgb >> 16 & 255, green = c.rgb >> 8 & 255, b = c.rgb & 255;
-            int carpet = Arrays.asList(c.blocks).indexOf(c.blocks[0].replace("_wool", "_carpet"));
-            boolean hasCarpet = c.blocks[0].endsWith("_wool");
+            int carpet = -1;
+            for (int j = c.blocks.length - 1; j >= 0; j--) if (c.blocks[j].endsWith("_carpet")) carpet = j;
             boolean grey = Math.max(r, Math.max(green, b)) - Math.min(r, Math.min(green, b)) <= 12;
             c.choice = switch (chosen) {
                 case 0 -> custom[i];
                 case 1 -> -1;
-                case 3 -> hasCarpet ? carpet : -1;
-                case 4 -> grey ? 0 : -1;
-                default -> 0;
+                case 3 -> carpet;
+                case 4 -> grey ? c.standard : -1;
+                default -> c.standard;
             };
         }
         dirty = true;
@@ -372,16 +425,21 @@ public class MapartScreen extends Screen {
         dirty = true;
     }
 
-    private void flipBlock(int i) {
-        Mapart.Colour c = PALETTE.get(i);
-        c.choice = c.choice >= 0 ? -1 : 0;
+    private void setBlock(int i, int choice) {
+        PALETTE.get(i).choice = choice;
         toCustom();
     }
 
     @Override
     public void tick() {
         super.tick();
-        if (dirty) { dirty = false; convert(); }
+        if (picked != null) {
+            source = picked;
+            sourceName = pickedName;
+            picked = null;
+            dirty = true;
+        }
+        if (dirty) { dirty = false; convert(); upload(); }
     }
 
     private void convert() {
