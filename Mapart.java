@@ -15,7 +15,6 @@ public final class Mapart {
         public int choice = 0;
         Colour(int rgb, String... blocks) { this.rgb = rgb; this.blocks = blocks; }
         public String block() { return choice < 0 ? null : blocks[choice]; }
-        public void cycle() { choice = choice + 1 >= blocks.length ? -1 : choice + 1; }
     }
 
     public static List<Colour> palette() {
@@ -30,7 +29,7 @@ public final class Mapart {
                 "light_gray","cyan","purple","blue","brown","green","red","black"};
         int[] dyeRgb = {0xFFFFFF,0xD87F33,0xB24CD8,0x6699D8,0xE5E533,0x7FCC19,0xF27FA5,0x4C4C4C,
                 0x999999,0x4C7F99,0x7F3FB2,0x334CB2,0x664C33,0x667F33,0x993333,0x191919};
-        for (int i = 0; i < 16; i++) add(p, dyeRgb[i], dye[i] + "_wool", dye[i] + "_concrete");
+        for (int i = 0; i < 16; i++) add(p, dyeRgb[i], dye[i] + "_wool", dye[i] + "_concrete", dye[i] + "_carpet");
         add(p, 0xFAEE4D, "gold_block"); add(p, 0x5CDBD5, "prismarine_bricks");
         add(p, 0x4A80FF, "lapis_block"); add(p, 0x00D93A, "emerald_block");
         add(p, 0x815631, "spruce_planks"); add(p, 0x700200, "netherrack");
@@ -47,21 +46,28 @@ public final class Mapart {
 
     private static void add(List<Colour> p, int rgb, String... blocks) { p.add(new Colour(rgb, blocks)); }
 
-    private static final int[] SHADE = {180, 220, 255}; // lower, level, higher than the block to the north
-
     public static final class Result {
-        public int width, height, maxHeight;
+        public int width, height;
         public int[] argb;        // preview, width*height
         String[] block;           // block id per pixel
-        int[][] y;                // [x][z], z = 0 is the extra north row
         public final Map<String, Integer> materials = new LinkedHashMap<>();
     }
 
-    public static final String[] DITHERS = {"None", "Floyd", "Atkinson", "Ordered"};
-    // dx, dy, weight
-    private static final float[][] FLOYD = {{1,0,7/16f},{-1,1,3/16f},{0,1,5/16f},{1,1,1/16f}};
-    private static final float[][] ATKINSON = {{1,0,.125f},{2,0,.125f},{-1,1,.125f},{0,1,.125f},{1,1,.125f},{0,2,.125f}};
-    private static final int[][] BAYER = {{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
+    public static final String[] DITHERS = {"None", "Floyd-Steinberg", "Bayer (4x4)", "Bayer (2x2)",
+            "Ordered (3x3)", "Min. average error", "Burkes", "Sierra-Lite", "Stucki", "Atkinson"};
+    // error diffusion kernels: {divisor}, then {dx, dy, weight}
+    private static final int[][][] KERNELS = {
+        null,
+        {{16},{1,0,7},{-1,1,3},{0,1,5},{1,1,1}},
+        null, null, null,
+        {{48},{1,0,7},{2,0,5},{-2,1,3},{-1,1,5},{0,1,7},{1,1,5},{2,1,3},{-2,2,1},{-1,2,3},{0,2,5},{1,2,3},{2,2,1}},
+        {{32},{1,0,8},{2,0,4},{-2,1,2},{-1,1,4},{0,1,8},{1,1,4},{2,1,2}},
+        {{4},{1,0,2},{-1,1,1},{0,1,1}},
+        {{42},{1,0,8},{2,0,4},{-2,1,2},{-1,1,4},{0,1,8},{1,1,4},{2,1,2},{-2,2,1},{-1,2,2},{0,2,4},{1,2,2},{2,2,1}},
+        {{8},{1,0,1},{2,0,1},{-1,1,1},{0,1,1},{1,1,1},{0,2,1}}};
+    private static final int[][] BAYER4 = {{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
+    private static final int[][] BAYER2 = {{0,2},{3,1}};
+    private static final int[][] ORDERED3 = {{0,7,3},{6,5,2},{4,1,8}};
 
     /** Returns a new image. brightness/contrast/saturation: -1..1, sharpness: 0..1. */
     public static int[] adjust(int[] src, int w, int h, double brightness, double contrast,
@@ -91,20 +97,16 @@ public final class Mapart {
         return out;
     }
 
-    /** pixels: ARGB, width*height. staircase = three shades, otherwise flat. dither: index into DITHERS. */
-    public static Result convert(int[] pixels, int width, int height, List<Colour> palette,
-                                 boolean staircase, int dither, double strength) {
-        List<int[]> options = new ArrayList<>(); // r, g, b, shade, colour index
+    /** Flat (single layer) conversion. pixels: ARGB, width*height. dither: index into DITHERS. */
+    public static Result convert(int[] pixels, int width, int height, List<Colour> palette, int dither) {
+        List<int[]> options = new ArrayList<>(); // r, g, b, colour index
         for (int i = 0; i < palette.size(); i++) {
             Colour c = palette.get(i);
             if (c.block() == null) continue;
-            for (int s = staircase ? 0 : 1; s < (staircase ? 3 : 2); s++) {
-                options.add(new int[]{(c.rgb >> 16 & 255) * SHADE[s] / 255,
-                        (c.rgb >> 8 & 255) * SHADE[s] / 255, (c.rgb & 255) * SHADE[s] / 255, s, i});
-            }
+            options.add(new int[]{(c.rgb >> 16 & 255) * 220 / 255,
+                    (c.rgb >> 8 & 255) * 220 / 255, (c.rgb & 255) * 220 / 255, i});
         }
-        if (options.isEmpty()) throw new IllegalStateException("Enable at least one block");
-
+        if (options.isEmpty()) throw new IllegalStateException("Pick at least one block");
         float[][] work = new float[3][width * height];
         for (int i = 0; i < width * height; i++) {
             int a = pixels[i] >>> 24;
@@ -113,16 +115,19 @@ public final class Mapart {
                 work[k][i] = (v * a + 255 * (255 - a)) / 255f;
             }
         }
-
         Result res = new Result();
         res.width = width; res.height = height;
         res.argb = new int[width * height];
         res.block = new String[width * height];
-        int[] shade = new int[width * height];
+        int[][] matrix = dither == 2 ? BAYER4 : dither == 3 ? BAYER2 : dither == 4 ? ORDERED3 : null;
         for (int z = 0; z < height; z++) {
             for (int x = 0; x < width; x++) {
                 int i = z * width + x;
-                float bias = dither == 3 ? (float) (((BAYER[z & 3][x & 3] + .5) / 16 - .5) * 64 * strength) : 0;
+                float bias = 0;
+                if (matrix != null) {
+                    int n = matrix.length;
+                    bias = ((matrix[z % n][x % n] + .5f) / (n * n) - .5f) * 64;
+                }
                 float r = clamp(work[0][i] + bias), g = clamp(work[1][i] + bias), b = clamp(work[2][i] + bias);
                 int[] best = null;
                 float bestD = Float.MAX_VALUE;
@@ -132,33 +137,18 @@ public final class Mapart {
                     if (d < bestD) { bestD = d; best = o; }
                 }
                 res.argb[i] = 0xFF000000 | best[0] << 16 | best[1] << 8 | best[2];
-                res.block[i] = palette.get(best[4]).block();
-                shade[i] = best[3];
+                res.block[i] = palette.get(best[3]).block();
                 res.materials.merge(res.block[i], 1, Integer::sum);
-                if (dither == 1 || dither == 2) { // error diffusion
-                    float[] err = {r - best[0], g - best[1], b - best[2]};
-                    for (float[] f : dither == 1 ? FLOYD : ATKINSON) {
-                        int tx = x + (int) f[0], tz = z + (int) f[1];
-                        if (tx < 0 || tx >= width || tz >= height) continue;
-                        for (int k = 0; k < 3; k++) work[k][tz * width + tx] += (float) (err[k] * f[2] * strength);
-                    }
+                int[][] kernel = KERNELS[dither];
+                if (kernel == null) continue;
+                float[] err = {r - best[0], g - best[1], b - best[2]};
+                for (int j = 1; j < kernel.length; j++) {
+                    int tx = x + kernel[j][0], tz = z + kernel[j][1];
+                    if (tx < 0 || tx >= width || tz >= height) continue;
+                    for (int k = 0; k < 3; k++) work[k][tz * width + tx] += err[k] * kernel[j][2] / kernel[0][0];
                 }
             }
         }
-
-        res.y = new int[width][height + 1];
-        for (int x = 0; x < width; x++) {
-            int min = 0;
-            for (int z = 1; z <= height; z++) {
-                res.y[x][z] = res.y[x][z - 1] + shade[(z - 1) * width + x] - 1;
-                min = Math.min(min, res.y[x][z]);
-            }
-            for (int z = 0; z <= height; z++) {
-                res.y[x][z] -= min;
-                res.maxHeight = Math.max(res.maxHeight, res.y[x][z] + 1);
-            }
-        }
-        res.materials.merge("cobblestone", width, Integer::sum); // the north row
         return res;
     }
 
@@ -173,18 +163,18 @@ public final class Mapart {
     }
 
     /** Writes a Litematica schematic (.litematic) and a material list next to it. */
-    public static void writeLitematic(Result r, Path file, int dataVersion) throws IOException {
+    public static void writeLitematic(Result r, Path file, Path materialFile, int dataVersion) throws IOException {
         List<String> names = new ArrayList<>();
         names.add("air"); // palette entry 0 must be air
         names.addAll(r.materials.keySet());
-        int sx = r.width, sy = r.maxHeight, sz = r.height + 1;
+        int sx = r.width, sy = 1, sz = r.height;
         int bits = Math.max(2, 32 - Integer.numberOfLeadingZeros(names.size() - 1));
         long volume = (long) sx * sy * sz;
         long[] states = new long[(int) ((volume * bits + 63) / 64)];
         for (int z = 0; z < sz; z++) {
             for (int x = 0; x < sx; x++) {
-                String n = z == 0 ? "cobblestone" : r.block[(z - 1) * r.width + x];
-                long bit = (((long) r.y[x][z] * sz + z) * sx + x) * bits;
+                String n = r.block[z * sx + x];
+                long bit = ((long) z * sx + x) * bits;
                 long value = names.indexOf(n);
                 int word = (int) (bit >>> 6), offset = (int) (bit & 63);
                 states[word] |= value << offset;
@@ -233,8 +223,8 @@ public final class Mapart {
             o.writeByte(0); // Regions
             o.writeByte(0); // root
         }
-        Files.writeString(file.resolveSibling(file.getFileName().toString().replace(".litematic", "_materials.txt")),
-                materialList(r), StandardCharsets.UTF_8);
+        Files.createDirectories(materialFile.getParent());
+        Files.writeString(materialFile, materialList(r), StandardCharsets.UTF_8);
     }
 
     private static void open(DataOutputStream o, String name) throws IOException { o.writeByte(10); o.writeUTF(name); }
