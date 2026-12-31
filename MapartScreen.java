@@ -165,7 +165,7 @@ public class MapartScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
         super.extractRenderState(g, mx, my, delta);
         zones.clear();
-        left = (width - W) / 2;
+        left = (width - W - 24) / 2; // leaves room for the buttons outside the box
         // an open dropdown pushes the rows below it down, so nothing gets covered
         int items = open == PRESET_LIST ? PRESETS.length : open == DITHER_LIST ? Mapart.DITHERS.length : 0;
         listRows = Math.min(items, Math.max(3, (height - 182) / 12));
@@ -178,9 +178,9 @@ public class MapartScreen extends Screen {
         top = (height - panel) / 2;
         box(g, left, top, W, panel, BG, EDGE);
         loadArt();
-        g.text(font, "Mapart Studio", left + 10, top + 8, 0xFFFFFFFF);
-        g.fill(left + 90, top + 17, left + W - 48, top + 18, EDGE);
-        g.blit(RenderPipelines.GUI_TEXTURED, LOGO, left + W - 42, top + 3, 0, 0, 18, 18, 18, 18);
+        g.text(font, "Mapart Studio", left + 30, top + 8, 0xFFFFFFFF);
+        g.fill(left + 110, top + 17, left + W - 24, top + 18, EDGE);
+        g.blit(RenderPipelines.GUI_TEXTURED, LOGO, left + 8, top + 3, 0, 0, 18, 18, 18, 18);
         g.text(font, "x", left + W - 15, top + 7, TEXT);
         zone(left + W - 20, top + 3, 16, 16, b -> onClose());
 
@@ -196,16 +196,17 @@ public class MapartScreen extends Screen {
         }
         zone(px, py, SIZE, SIZE, b -> pickFile());
         button(g, left + 9, top + 166, SIZE + 6, "Blocks...", b -> show(BLOCKS));
-        g.text(font, font.plainSubstrByWidth(status, 140), left + 8, top + panel - 12, LIGHT);
-        int foot = top + panel - 24;
+        g.text(font, font.plainSubstrByWidth(status, W - 16), left + 8, top + panel - 12, LIGHT);
+        // Discord and the theme colours sit just outside the box, on the right
+        int side = left + W + 4;
+        g.blit(RenderPipelines.GUI_TEXTURED, DISCORD, side, top, 0, 0, 20, 20, 20, 20);
+        zone(side, top, 20, 20, b -> openDiscord());
         for (int i = 0; i < THEMES.length; i++) {
-            int n = i, tx = left + 152 + i * 18;
+            int n = i, ty = top + 26 + i * 18;
             int swatch = java.awt.Color.HSBtoRGB(HUES[i], 0.8f, 1f);
-            box(g, tx, foot + 3, 14, 14, swatch, i == theme ? 0xFFFFFFFF : EDGE);
-            zone(tx, foot + 3, 14, 14, b -> setTheme(n));
+            box(g, side + 3, ty, 14, 14, swatch, i == theme ? 0xFFFFFFFF : EDGE);
+            zone(side + 3, ty, 14, 14, b -> setTheme(n));
         }
-        g.blit(RenderPipelines.GUI_TEXTURED, DISCORD, left + W - 30, foot, 0, 0, 20, 20, 20, 20);
-        zone(left + W - 30, foot, 20, 20, b -> openDiscord());
 
         int x = left + 150, y = top + 28;
         row(g, x, y, "Preview", b -> { preview = !preview; upload(); });
