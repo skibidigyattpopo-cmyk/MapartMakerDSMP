@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "mapartmaker",
+  "version": "1.1.0",
+  "name": "Mapart Maker",
+  "description": "Turn images into Minecraft map art schematics.",
+  "environment": "client",
+  "entrypoints": { "client": ["com.mapart.MapartClient"] },
+  "depends": { "fabricloader": ">=0.19.5", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*" }
+}
