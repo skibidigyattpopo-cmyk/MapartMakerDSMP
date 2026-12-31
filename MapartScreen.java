@@ -118,23 +118,23 @@ public class MapartScreen extends Screen {
         g.text(font, font.plainSubstrByWidth(status, W - 16), left + 8, top + panel - 12, 0xFF7FB0FF);
 
         int x = left + 150, y = top + 28;
-        row(g, x, y, "Resize", b -> open = open == RESIZE ? NONE : RESIZE);
-        arrow(g, x + 144, y + 8);
-        if (open == RESIZE) resizeMenu(g, x, y + 22);
-        y += 22 + resizeExtra;
         row(g, x, y, "Preview", b -> { preview = !preview; upload(); });
         toggle(g, x + 136, y + 4, preview);
         y += 22;
-        row(g, x, y, "Adjust colors", b -> { adjust = !adjust; dirty = true; open = NONE; });
-        checkbox(g, x + 142, y + 4, adjust);
-        if (colours) colorMenu(g, x, y + 22);
-        y += 22 + colourExtra;
         dropdown(g, x, y, "Blocks: " + PRESETS[preset], b -> toggleList(PRESET_LIST, preset));
         if (open == PRESET_LIST) list(g, PRESETS, preset, y + 20, this::choosePreset);
         y += 22 + presetExtra;
         dropdown(g, x, y, Mapart.DITHERS[dither], b -> toggleList(DITHER_LIST, dither));
         if (open == DITHER_LIST) list(g, Mapart.DITHERS, dither, y + 20, i -> { dither = i; dirty = true; });
         y += 22 + extra - presetExtra;
+        row(g, x, y, "Adjust colors", b -> { adjust = !adjust; dirty = true; open = NONE; });
+        checkbox(g, x + 142, y + 4, adjust);
+        if (colours) colorMenu(g, x, y + 22);
+        y += 22 + colourExtra;
+        row(g, x, y, "Resize", b -> open = open == RESIZE ? NONE : RESIZE);
+        arrow(g, x + 144, y + 8);
+        if (open == RESIZE) resizeMenu(g, x, y + 22);
+        y += 22 + resizeExtra;
         box(g, x, y, 160, 20, BOX, BLUE);
         icon(g, x + 8, y + 6, BLUE, "...##...", "...##...", ".######.", "..####..", "...##...", "########");
         g.text(font, "Save Map Art", x + 30, y + 6, BLUE);
@@ -170,9 +170,7 @@ public class MapartScreen extends Screen {
 
     private void row(GuiGraphicsExtractor g, int x, int y, String label, IntConsumer click) {
         box(g, x, y, 160, 20, BOX, EDGE);
-        g.fill(x + 22, y + 1, x + 23, y + 19, EDGE);
-        icon(g, x + 7, y + 6, BLUE, "########", "#.....##", "#....###", "#.##.###", "########", "########", "########");
-        g.text(font, label, x + 30, y + 6, TEXT);
+        g.text(font, label, x + 8, y + 6, TEXT);
         zone(x, y, 160, 20, click);
     }
 
@@ -184,7 +182,7 @@ public class MapartScreen extends Screen {
 
     private void dropdown(GuiGraphicsExtractor g, int x, int y, String label, IntConsumer click) {
         box(g, x, y, 160, 20, BOX, EDGE);
-        g.text(font, label, x + 8, y + 6, 0xFFFFFFFF);
+        g.text(font, label, x + 8, y + 6, LIGHT);
         arrow(g, x + 144, y + 8);
         zone(x, y, 160, 20, click);
     }
@@ -194,7 +192,8 @@ public class MapartScreen extends Screen {
         box(g, x, y, 160, listRows * 12 + 4, BOX, EDGE);
         for (int row = 0; row < listRows; row++) {
             int n = row + listScroll;
-            g.text(font, items[n], x + 8, y + 4 + row * 12, n == chosen ? LIGHT : TEXT);
+            if (n == chosen) g.fill(x + 2, y + 2 + row * 12, x + 154, y + 14 + row * 12, EDGE);
+            g.text(font, items[n], x + 8, y + 4 + row * 12, LIGHT);
             zone(x, y + 2 + row * 12, 160, 12, b -> { open = NONE; pick.accept(n); });
         }
         if (items.length > listRows) { // scroll bar
@@ -220,7 +219,7 @@ public class MapartScreen extends Screen {
 
     private void small(GuiGraphicsExtractor g, int x, int y, int w, String label, IntConsumer click) {
         box(g, x, y, w, 13, BOX, EDGE);
-        g.centeredText(font, label, x + w / 2, y + 3, TEXT);
+        g.centeredText(font, label, x + w / 2, y + 3, LIGHT);
         zone(x, y, w, 13, click);
     }
 
@@ -229,7 +228,7 @@ public class MapartScreen extends Screen {
         int knob = x + 1 + (int) (values[index] * (w - 5));
         g.fill(knob, y + 1, knob + 3, y + 12, BLUE);
         long shown = Math.round(values[index] * 100);
-        g.centeredText(font, name + " " + (centred ? shown * 2 - 100 : shown), x + w / 2, y + 3, 0xFFFFFFFF);
+        g.centeredText(font, name + " " + (centred ? shown * 2 - 100 : shown), x + w / 2, y + 3, LIGHT);
         zones.add(new Zone(x, y, w, 13, index, b -> {}));
     }
 
