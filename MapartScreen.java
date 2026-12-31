@@ -12,11 +12,13 @@ import java.nio.charset.StandardCharsets;
 import com.mojang.blaze3d.platform.NativeImage;
 import java.util.List;
 import java.util.function.IntConsumer;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.imageio.ImageIO;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -32,7 +34,7 @@ public class MapartScreen extends Screen {
             BLUE = 0xFF2F7BFF, LIGHT = 0xFF7FB0FF, W = 320, H = 200, SIZE = 128;
     private static final String[] PRESETS = {"Custom", "None", "Everything", "Carpets", "Greyscale"};
     private static final String[] FITS = {"Crop", "Stretch", "Borders"};
-    private static final int NONE = 0, RESIZE = 1, COLORS = 2, BLOCKS = 3, PRESET_LIST = 4, DITHER_LIST = 5;
+    private static final int NONE = 0, RESIZE = 1, BLOCKS = 3, PRESET_LIST = 4, DITHER_LIST = 5;
 
     // kept between openings of the menu
     private static final List<Mapart.Colour> PALETTE = Mapart.palette();
@@ -51,9 +53,11 @@ public class MapartScreen extends Screen {
     private static BufferedImage source;
     private static String sourceName = "map";
 
-    private int open = NONE, pending = -1, pendingChoice, dragging = -1, left, top;
+    private int open = NONE, pending = -1, pendingChoice, left, top;
     private boolean dirty = true;
     private int listScroll, listRows;
+    private EditBox nameBox; // not null while asking for the schematic name
+    private Zone held;       // slider being dragged
     private int[] original;
     private Mapart.Result result;
     private String status = "";
@@ -64,6 +68,11 @@ public class MapartScreen extends Screen {
     }
 
     public MapartScreen() { super(Component.literal("Map Art")); }
+
+    @Override
+    protected void init() {
+        nameBox = null; // the window was resized, so close the name popup
+    }
 
     // ---------- drawing ----------
 
@@ -79,12 +88,15 @@ public class MapartScreen extends Screen {
         left = (width - W) / 2;
         // an open dropdown pushes the rows below it down, so nothing gets covered
         int items = open == PRESET_LIST ? PRESETS.length : open == DITHER_LIST ? Mapart.DITHERS.length : 0;
-        listRows = Math.min(items, Math.max(3, (height - H - 8) / 12));
+        listRows = Math.min(items, Math.max(3, (height - 182) / 12));
         listScroll = Math.max(0, Math.min(listScroll, items - listRows));
         int extra = items == 0 ? 0 : listRows * 12 + 4;
+        boolean colours = adjust && (open == NONE || open == BLOCKS);
+        int resizeExtra = open == RESIZE ? 44 : 0, colourExtra = colours ? 44 : 0;
         int presetExtra = open == PRESET_LIST ? extra : 0;
-        top = (height - H - extra) / 2;
-        box(g, left, top, W, H + extra, BG, EDGE);
+        int panel = Math.max(H, 174 + extra + resizeExtra + colourExtra);
+        top = (height - panel) / 2;
+        box(g, left, top, W, panel, BG, EDGE);
         icon(g, left + 8, top + 7, 0xFF2F7BFF, "..###...", ".#####..", "########", "########", "..#####.", "...###..");
         g.text(font, "Map Art", left + 24, top + 8, 0xFFFFFFFF);
         g.fill(left + 74, top + 17, left + W - 24, top + 18, EDGE);
@@ -103,34 +115,38 @@ public class MapartScreen extends Screen {
         }
         zone(px, py, SIZE, SIZE, b -> pickFile());
         button(g, left + 9, top + 166, SIZE + 6, "Blocks...", b -> show(BLOCKS));
-        g.text(font, font.plainSubstrByWidth(status, W - 16), left + 8, top + H + extra - 12, 0xFF7FB0FF);
+        g.text(font, font.plainSubstrByWidth(status, W - 16), left + 8, top + panel - 12, 0xFF7FB0FF);
 
         int x = left + 150, y = top + 28;
-        row(g, x, y, "Select Image...", b -> pickFile());
-        row(g, x, y + 22, "Resize          >", b -> show(RESIZE));
-        row(g, x, y + 44, "Preview", b -> { preview = !preview; upload(); });
-        toggle(g, x + 136, y + 48, preview);
-        row(g, x, y + 66, "Adjust colors", b -> { adjust = !adjust; dirty = true; show(adjust ? COLORS : NONE); });
-        toggle(g, x + 136, y + 70, adjust);
-        dropdown(g, x, y + 88, "Blocks: " + PRESETS[preset], b -> toggleList(PRESET_LIST, preset));
-        int dy = y + 110 + presetExtra;
-        dropdown(g, x, dy, Mapart.DITHERS[dither], b -> toggleList(DITHER_LIST, dither));
-        int sy = y + 132 + extra;
-        box(g, x, sy, 160, 20, BOX, BLUE);
-        icon(g, x + 8, sy + 6, BLUE, "...##...", "...##...", ".######.", "..####..", "...##...", "########");
-        g.text(font, "Save Map Art", x + 30, sy + 6, BLUE);
-        zone(x, sy, 160, 20, b -> save());
-        if (open == PRESET_LIST) list(g, PRESETS, preset, y + 108, this::choosePreset);
-        if (open == DITHER_LIST) list(g, Mapart.DITHERS, dither, dy + 20, i -> { dither = i; dirty = true; });
+        row(g, x, y, "Resize", b -> open = open == RESIZE ? NONE : RESIZE);
+        arrow(g, x + 144, y + 8);
+        if (open == RESIZE) resizeMenu(g, x, y + 22);
+        y += 22 + resizeExtra;
+        row(g, x, y, "Preview", b -> { preview = !preview; upload(); });
+        toggle(g, x + 136, y + 4, preview);
+        y += 22;
+        row(g, x, y, "Adjust colors", b -> { adjust = !adjust; dirty = true; open = NONE; });
+        checkbox(g, x + 142, y + 4, adjust);
+        if (colours) colorMenu(g, x, y + 22);
+        y += 22 + colourExtra;
+        dropdown(g, x, y, "Blocks: " + PRESETS[preset], b -> toggleList(PRESET_LIST, preset));
+        if (open == PRESET_LIST) list(g, PRESETS, preset, y + 20, this::choosePreset);
+        y += 22 + presetExtra;
+        dropdown(g, x, y, Mapart.DITHERS[dither], b -> toggleList(DITHER_LIST, dither));
+        if (open == DITHER_LIST) list(g, Mapart.DITHERS, dither, y + 20, i -> { dither = i; dirty = true; });
+        y += 22 + extra - presetExtra;
+        box(g, x, y, 160, 20, BOX, BLUE);
+        icon(g, x + 8, y + 6, BLUE, "...##...", "...##...", ".######.", "..####..", "...##...", "########");
+        g.text(font, "Save Map Art", x + 30, y + 6, BLUE);
+        zone(x, y, 160, 20, b -> askName());
 
-        if (open == RESIZE || open == COLORS || open == BLOCKS) {
+        if (open == BLOCKS) {
             g.nextStratum();
             zones.clear(); // only the open window can be clicked
-            if (open == RESIZE) resizeWindow(g);
-            if (open == COLORS) colorWindow(g);
-            if (open == BLOCKS) blockWindow(g, mx, my);
+            blockWindow(g, mx, my);
         }
         if (pending >= 0) confirmWindow(g);
+        if (nameBox != null) nameWindow(g, mx, my, delta);
     }
 
     private void box(GuiGraphicsExtractor g, int x, int y, int w, int h, int fill, int edge) {
@@ -167,15 +183,15 @@ public class MapartScreen extends Screen {
     }
 
     private void dropdown(GuiGraphicsExtractor g, int x, int y, String label, IntConsumer click) {
-        box(g, x, y, 160, 20, BOX, LIGHT);
+        box(g, x, y, 160, 20, BOX, EDGE);
         g.text(font, label, x + 8, y + 6, 0xFFFFFFFF);
-        icon(g, x + 144, y + 8, TEXT, "#######", ".#####.", "..###..", "...#...");
+        arrow(g, x + 144, y + 8);
         zone(x, y, 160, 20, click);
     }
 
     private void list(GuiGraphicsExtractor g, String[] items, int chosen, int y, IntConsumer pick) {
         int x = left + 150;
-        box(g, x, y, 160, listRows * 12 + 4, 0xFF0B1020, LIGHT);
+        box(g, x, y, 160, listRows * 12 + 4, BOX, EDGE);
         for (int row = 0; row < listRows; row++) {
             int n = row + listScroll;
             g.text(font, items[n], x + 8, y + 4 + row * 12, n == chosen ? LIGHT : TEXT);
@@ -193,46 +209,82 @@ public class MapartScreen extends Screen {
         listScroll = chosen - 1;
     }
 
-    private void window(GuiGraphicsExtractor g, int x, int y, int w, int h, String name) {
-        box(g, x, y, w, h, 0xFF070A14, BLUE);
-        g.text(font, name, x + 8, y + 7, 0xFFFFFFFF);
-        button(g, x + w - 46, y + 3, 42, "Done", b -> open = NONE);
+    private void arrow(GuiGraphicsExtractor g, int x, int y) {
+        icon(g, x, y, TEXT, "#######", ".#####.", "..###..", "...#...");
     }
 
-    private void slider(GuiGraphicsExtractor g, int y, String name, int index, boolean centred) {
-        int x = left + 154, w = 152;
-        box(g, x, y, w, 16, BOX, EDGE);
-        int knob = x + 1 + (int) (values[index] * (w - 6));
-        g.fill(knob, y + 1, knob + 4, y + 15, BLUE);
+    private void checkbox(GuiGraphicsExtractor g, int x, int y, boolean on) {
+        box(g, x, y, 12, 12, BG, EDGE);
+        if (on) g.fill(x + 3, y + 3, x + 9, y + 9, BLUE);
+    }
+
+    private void small(GuiGraphicsExtractor g, int x, int y, int w, String label, IntConsumer click) {
+        box(g, x, y, w, 13, BOX, EDGE);
+        g.centeredText(font, label, x + w / 2, y + 3, TEXT);
+        zone(x, y, w, 13, click);
+    }
+
+    private void slider(GuiGraphicsExtractor g, int x, int y, int w, String name, int index, boolean centred) {
+        box(g, x, y, w, 13, BOX, EDGE);
+        int knob = x + 1 + (int) (values[index] * (w - 5));
+        g.fill(knob, y + 1, knob + 3, y + 12, BLUE);
         long shown = Math.round(values[index] * 100);
-        g.centeredText(font, name + ": " + (centred ? shown * 2 - 100 : shown), x + w / 2, y + 4, 0xFFFFFFFF);
-        zones.add(new Zone(x, y, w, 16, index, b -> {}));
+        g.centeredText(font, name + " " + (centred ? shown * 2 - 100 : shown), x + w / 2, y + 3, 0xFFFFFFFF);
+        zones.add(new Zone(x, y, w, 13, index, b -> {}));
     }
 
-    private void resizeWindow(GuiGraphicsExtractor g) {
-        window(g, left + 150, top + 24, 160, 154, "Resize");
-        button(g, left + 154, top + 46, 152, "Fit: " + FITS[fit], b -> { fit = (fit + 1) % 3; dirty = true; });
-        slider(g, top + 64, "Zoom", 0, false);
-        slider(g, top + 82, "Move X", 1, false);
-        slider(g, top + 100, "Move Y", 2, false);
-        button(g, left + 154, top + 118, 152, "Rotate: " + turns * 90, b -> { turns = (turns + 1) % 4; dirty = true; });
-        button(g, left + 154, top + 136, 152, flip ? "Mirrored" : "Not mirrored", b -> { flip = !flip; dirty = true; });
-        button(g, left + 154, top + 156, 152, "Reset", b -> {
-            System.arraycopy(DEFAULTS, 0, values, 0, 3);
-            fit = 0; turns = 0; flip = false; dirty = true;
+    private void resizeMenu(GuiGraphicsExtractor g, int x, int y) {
+        small(g, x, y, 79, FITS[fit], b -> { fit = (fit + 1) % 3; dirty = true; });
+        small(g, x + 81, y, 79, "Rotate " + turns * 90, b -> { turns = (turns + 1) % 4; dirty = true; });
+        small(g, x, y + 14, 79, flip ? "Mirrored" : "Mirror", b -> { flip = !flip; dirty = true; });
+        small(g, x + 81, y + 14, 79, "Reset", b -> {
+            values[0] = 0; fit = 0; turns = 0; flip = false; dirty = true;
         });
+        slider(g, x, y + 28, 160, "Zoom", 0, false);
     }
 
-    private void colorWindow(GuiGraphicsExtractor g) {
-        window(g, left + 150, top + 48, 160, 118, "Adjust colors");
-        slider(g, top + 70, "Brightness", 3, true);
-        slider(g, top + 88, "Contrast", 4, true);
-        slider(g, top + 106, "Saturation", 5, true);
-        slider(g, top + 124, "Sharpness", 6, false);
-        button(g, left + 154, top + 144, 152, "Reset", b -> {
+    private void colorMenu(GuiGraphicsExtractor g, int x, int y) {
+        slider(g, x, y, 79, "Bright", 3, true);
+        slider(g, x + 81, y, 79, "Contrast", 4, true);
+        slider(g, x, y + 14, 79, "Color", 5, true);
+        slider(g, x + 81, y + 14, 79, "Sharp", 6, false);
+        small(g, x, y + 28, 160, "Reset colors", b -> {
             System.arraycopy(DEFAULTS, 3, values, 3, 4);
             dirty = true;
         });
+    }
+
+    private void askName() {
+        if (source == null) { status = "Select an image first"; return; }
+        open = NONE;
+        nameBox = new EditBox(font, width / 2 - 90, height / 2 - 9, 180, 18, Component.literal("Schematic name"));
+        nameBox.setMaxLength(60);
+        nameBox.setValue(sourceName);
+        addWidget(nameBox);
+        setFocused(nameBox);
+    }
+
+    private void closeName() {
+        removeWidget(nameBox);
+        setFocused(null);
+        nameBox = null;
+    }
+
+    private void nameWindow(GuiGraphicsExtractor g, int mx, int my, float delta) {
+        g.nextStratum();
+        zones.clear();
+        int x = width / 2 - 100, y = height / 2 - 35;
+        g.fill(0, 0, width, height, 0x99000000);
+        box(g, x, y, 200, 70, 0xFF070A14, BLUE);
+        g.centeredText(font, "Name your schematic", x + 100, y + 10, 0xFFFFFFFF);
+        nameBox.extractRenderState(g, mx, my, delta);
+        button(g, x + 20, y + 48, 70, "Save", b -> {
+            String name = nameBox.getValue().replaceAll("[\\\\/:*?\"<>|]", "").strip();
+            if (name.isEmpty()) return;
+            closeName();
+            save(name);
+        });
+        button(g, x + 110, y + 48, 70, "Cancel", b -> closeName());
     }
 
     private void blockWindow(GuiGraphicsExtractor g, int mx, int my) {
@@ -306,10 +358,12 @@ public class MapartScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (nameBox != null && nameBox.isMouseOver(event.x(), event.y()))
+            return super.mouseClicked(event, doubleClick); // lets the cursor move inside the text
         for (int i = zones.size() - 1; i >= 0; i--) {
             Zone z = zones.get(i);
             if (!z.has(event.x(), event.y())) continue;
-            if (z.slider() >= 0) { dragging = z.slider(); slide(event.x()); }
+            if (z.slider() >= 0) { held = z; slide(event.x()); }
             else z.click().accept(event.button() == 0 ? 0 : 1);
             return true;
         }
@@ -318,13 +372,13 @@ public class MapartScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (dragging >= 0) slide(event.x());
+        if (held != null) slide(event.x());
         return true;
     }
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        dragging = -1;
+        held = null;
         return true;
     }
 
@@ -336,7 +390,7 @@ public class MapartScreen extends Screen {
     }
 
     private void slide(double mx) {
-        values[dragging] = Math.max(0, Math.min(1, (mx - left - 156) / 148));
+        values[held.slider()] = Math.max(0, Math.min(1, (mx - held.x() - 2) / (held.w() - 5)));
         dirty = true;
     }
 
@@ -507,13 +561,14 @@ public class MapartScreen extends Screen {
         return out.getRGB(0, 0, SIZE, SIZE, null, 0, SIZE);
     }
 
-    private void save() {
-        if (source == null) { status = "Select an image first"; return; }
+    private void save(String name) {
         convert();
         if (result == null) return;
         try {
             Path game = FabricLoader.getInstance().getGameDir();
-            String name = sourceName + "_" + System.currentTimeMillis() / 1000;
+            String typed = name; // never overwrite an older schematic
+            for (int n = 2; Files.exists(game.resolve("schematics").resolve(name + ".litematic")); n++)
+                name = typed + "_" + n;
             Mapart.writeLitematic(result, game.resolve("schematics").resolve(name + ".litematic"),
                     game.resolve("mapart").resolve(name + "_materials.txt"),
                     SharedConstants.getCurrentVersion().dataVersion().version());
