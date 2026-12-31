@@ -53,6 +53,7 @@ public class MapartScreen extends Screen {
 
     private int open = NONE, pending = -1, pendingChoice, dragging = -1, left, top;
     private boolean dirty = true;
+    private int listScroll, listRows;
     private int[] original;
     private Mapart.Result result;
     private String status = "";
@@ -76,8 +77,14 @@ public class MapartScreen extends Screen {
         super.extractRenderState(g, mx, my, delta);
         zones.clear();
         left = (width - W) / 2;
-        top = (height - H) / 2;
-        box(g, left, top, W, H, BG, EDGE);
+        // an open dropdown pushes the rows below it down, so nothing gets covered
+        int items = open == PRESET_LIST ? PRESETS.length : open == DITHER_LIST ? Mapart.DITHERS.length : 0;
+        listRows = Math.min(items, Math.max(3, (height - H - 8) / 12));
+        listScroll = Math.max(0, Math.min(listScroll, items - listRows));
+        int extra = items == 0 ? 0 : listRows * 12 + 4;
+        int presetExtra = open == PRESET_LIST ? extra : 0;
+        top = (height - H - extra) / 2;
+        box(g, left, top, W, H + extra, BG, EDGE);
         icon(g, left + 8, top + 7, 0xFF2F7BFF, "..###...", ".#####..", "########", "########", "..#####.", "...###..");
         g.text(font, "Map Art", left + 24, top + 8, 0xFFFFFFFF);
         g.fill(left + 74, top + 17, left + W - 24, top + 18, EDGE);
@@ -96,7 +103,7 @@ public class MapartScreen extends Screen {
         }
         zone(px, py, SIZE, SIZE, b -> pickFile());
         button(g, left + 9, top + 166, SIZE + 6, "Blocks...", b -> show(BLOCKS));
-        g.text(font, font.plainSubstrByWidth(status, W - 16), left + 8, top + H - 12, 0xFF7FB0FF);
+        g.text(font, font.plainSubstrByWidth(status, W - 16), left + 8, top + H + extra - 12, 0xFF7FB0FF);
 
         int x = left + 150, y = top + 28;
         row(g, x, y, "Select Image...", b -> pickFile());
@@ -105,21 +112,23 @@ public class MapartScreen extends Screen {
         toggle(g, x + 136, y + 48, preview);
         row(g, x, y + 66, "Adjust colors", b -> { adjust = !adjust; dirty = true; show(adjust ? COLORS : NONE); });
         toggle(g, x + 136, y + 70, adjust);
-        dropdown(g, x, y + 88, "Blocks: " + PRESETS[preset], b -> show(PRESET_LIST));
-        dropdown(g, x, y + 110, Mapart.DITHERS[dither], b -> show(DITHER_LIST));
-        box(g, x, y + 132, 160, 20, BOX, BLUE);
-        icon(g, x + 8, y + 138, BLUE, "...##...", "...##...", ".######.", "..####..", "...##...", "########");
-        g.text(font, "Save Map Art", x + 30, y + 138, BLUE);
-        zone(x, y + 132, 160, 20, b -> save());
+        dropdown(g, x, y + 88, "Blocks: " + PRESETS[preset], b -> toggleList(PRESET_LIST, preset));
+        int dy = y + 110 + presetExtra;
+        dropdown(g, x, dy, Mapart.DITHERS[dither], b -> toggleList(DITHER_LIST, dither));
+        int sy = y + 132 + extra;
+        box(g, x, sy, 160, 20, BOX, BLUE);
+        icon(g, x + 8, sy + 6, BLUE, "...##...", "...##...", ".######.", "..####..", "...##...", "########");
+        g.text(font, "Save Map Art", x + 30, sy + 6, BLUE);
+        zone(x, sy, 160, 20, b -> save());
+        if (open == PRESET_LIST) list(g, PRESETS, preset, y + 108, this::choosePreset);
+        if (open == DITHER_LIST) list(g, Mapart.DITHERS, dither, dy + 20, i -> { dither = i; dirty = true; });
 
-        if (open != NONE) {
+        if (open == RESIZE || open == COLORS || open == BLOCKS) {
             g.nextStratum();
             zones.clear(); // only the open window can be clicked
             if (open == RESIZE) resizeWindow(g);
             if (open == COLORS) colorWindow(g);
             if (open == BLOCKS) blockWindow(g, mx, my);
-            if (open == PRESET_LIST) list(g, PRESETS, preset, top + 134, this::choosePreset);
-            if (open == DITHER_LIST) list(g, Mapart.DITHERS, dither, top + 156, i -> { dither = i; dirty = true; });
         }
         if (pending >= 0) confirmWindow(g);
     }
@@ -165,15 +174,23 @@ public class MapartScreen extends Screen {
     }
 
     private void list(GuiGraphicsExtractor g, String[] items, int chosen, int y, IntConsumer pick) {
-        int x = left + 150, h = items.length * 12 + 4;
-        y = Math.max(2, Math.min(y, height - h - 2));
-        zone(0, 0, width, height, b -> open = NONE);
-        box(g, x, y, 160, h, 0xFF0B1020, LIGHT);
-        for (int i = 0; i < items.length; i++) {
-            int n = i;
-            g.text(font, items[i], x + 8, y + 4 + i * 12, i == chosen ? LIGHT : TEXT);
-            zone(x, y + 2 + i * 12, 160, 12, b -> { open = NONE; pick.accept(n); });
+        int x = left + 150;
+        box(g, x, y, 160, listRows * 12 + 4, 0xFF0B1020, LIGHT);
+        for (int row = 0; row < listRows; row++) {
+            int n = row + listScroll;
+            g.text(font, items[n], x + 8, y + 4 + row * 12, n == chosen ? LIGHT : TEXT);
+            zone(x, y + 2 + row * 12, 160, 12, b -> { open = NONE; pick.accept(n); });
         }
+        if (items.length > listRows) { // scroll bar
+            int bar = listRows * 12 * listRows / items.length;
+            int at = y + 2 + (listRows * 12 - bar) * listScroll / (items.length - listRows);
+            g.fill(x + 156, at, x + 158, at + bar, BLUE);
+        }
+    }
+
+    private void toggleList(int which, int chosen) {
+        open = open == which ? NONE : which;
+        listScroll = chosen - 1;
     }
 
     private void window(GuiGraphicsExtractor g, int x, int y, int w, int h, String name) {
@@ -314,6 +331,7 @@ public class MapartScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
         if (open == BLOCKS) scroll -= (int) Math.signum(sy) * 36;
+        if (open == PRESET_LIST || open == DITHER_LIST) listScroll -= (int) Math.signum(sy);
         return true;
     }
 

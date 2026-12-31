@@ -152,6 +152,9 @@ public final class Mapart {
                     (c.rgb >> 8 & 255) * 220 / 255, (c.rgb & 255) * 220 / 255, i});
         }
         if (options.isEmpty()) throw new IllegalStateException("Pick at least one block");
+        // very dark areas use black wool instead of black terracotta (never applies to carpet)
+        int[] blackWool = null;
+        for (int[] o : options) if ("black_wool".equals(palette.get(o[3]).block())) blackWool = o;
         float[][] work = new float[3][width * height];
         for (int i = 0; i < width * height; i++) {
             int a = pixels[i] >>> 24;
@@ -181,6 +184,7 @@ public final class Mapart {
                     float d = (2 + mean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - mean) / 256) * db * db;
                     if (d < bestD) { bestD = d; best = o; }
                 }
+                if (blackWool != null && "black_terracotta".equals(palette.get(best[3]).block())) best = blackWool;
                 res.argb[i] = 0xFF000000 | best[0] << 16 | best[1] << 8 | best[2];
                 res.block[i] = palette.get(best[3]).block();
                 res.materials.merge(res.block[i], 1, Integer::sum);
