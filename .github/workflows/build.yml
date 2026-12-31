@@ -1,0 +1,20 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sort files into folders
+        run: |
+          mkdir -p src/main/java/com/mapart src/main/resources/assets/mapartmaker/lang
+          mv *.java src/main/java/com/mapart/
+          mv fabric.mod.json src/main/resources/
+          mv en_us.json src/main/resources/assets/mapartmaker/lang/
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '25' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '9.6.0' }
+      - run: gradle build
+      - uses: actions/upload-artifact@v4
+        with: { name: mapartmaker, path: build/libs/*.jar }
